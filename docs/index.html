@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#38141e">
   <meta name="description" content="SunaSport’s design team task board.">
   <title>SunaTask · SunaSport</title>
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./styles.css?v=4">
   <script src="./model.js" defer></script>
   <script src="./storage.js" defer></script>
   <script src="./app.js?v=3" defer></script>
@@ -102,12 +102,17 @@
             <input id="search" type="search" placeholder="Search tasks…">
           </label>
           <div class="filters">
-            <label class="select-filter"><span class="sr-only">Assignee</span><select id="person-filter">
-              <option value="">All assignees</option><option value="unassigned">Unassigned</option><option>Arti</option><option>Egonisi</option>
+            <label class="select-filter" lang="sq"><span class="sr-only">Dizajneri</span><select id="person-filter">
+              <option value="">Të gjithë dizajnerat</option>
+              <option>Arti</option>
+              <option>Egonisi</option>
+              <option value="unassigned">I pacaktuar</option>
             </select><svg class="icon"><use href="#i-chevron"/></svg></label>
-            <label class="select-filter"><span class="sr-only">Priority</span><svg class="icon"><use href="#i-filter"/></svg><select id="priority-filter">
-              <option value="">Any priority</option><option value="high">High</option>
-              <option value="normal">Medium</option><option value="low">Low</option>
+            <label class="select-filter" lang="sq"><span class="sr-only">Prioriteti</span><svg class="icon"><use href="#i-filter"/></svg><select id="priority-filter">
+              <option value="">Prioriteti</option>
+              <option value="low">I ulët</option>
+              <option value="normal" lang="en">Medium</option>
+              <option value="high">I lartë</option>
             </select><svg class="icon"><use href="#i-chevron"/></svg></label>
           </div>
           <span id="result-count" class="result-count" aria-live="polite"></span>
