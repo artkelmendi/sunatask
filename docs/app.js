@@ -20,6 +20,15 @@
   const board = $("board");
   const boardSwitch = $("board-switch");
   const history = $("history");
+  const photoFiles = new Map();
+  const coverUrls = new Set();
+  const coverObserver = "IntersectionObserver" in window ? new IntersectionObserver((entries, observer) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      observer.unobserve(target);
+      if (target.isConnected) loadTaskCover(target);
+    }
+  }, { rootMargin: "80px 0px" }) : null;
   let tasks = [];
   let token = readStorage(sessionKey);
   let view = "board";
@@ -127,6 +136,51 @@
     return `<button type="button" class="${classes}" data-move="${status}" aria-label="${escape(label + " · " + task.title)}">${icon(symbol)}<span>${label}</span></button>`;
   }
 
+  function taskCover(task) {
+    const photos = (task.attachments || []).filter(item => item.kind === "image");
+    if (!photos.length) return "";
+    const more = photos.length - 1;
+    return `<button type="button" class="task-photo" data-edit="${escape(task.id)}" data-photo-id="${escape(photos[0].id)}"
+        aria-label="${escape("View photo · " + task.title)}">
+      <span class="task-photo-placeholder">${icon("photo")} View photo</span>
+      <img alt="" draggable="false" decoding="async" hidden>
+      ${more ? `<span class="task-photo-count" aria-hidden="true">+${more}</span>` : ""}
+    </button>`;
+  }
+
+  function photoFile(taskId, photoId) {
+    const key = taskId + "/" + photoId;
+    let file = photoFiles.get(key);
+    if (file) return file;
+    file = store.photo(token, taskId, photoId);
+    photoFiles.set(key, file);
+    if (photoFiles.size > 6) photoFiles.delete(photoFiles.keys().next().value);
+    file.catch(() => { if (photoFiles.get(key) === file) photoFiles.delete(key); });
+    return file;
+  }
+
+  function releaseTaskCovers() {
+    coverObserver?.disconnect();
+    for (const url of coverUrls) URL.revokeObjectURL(url);
+    coverUrls.clear();
+  }
+
+  async function loadTaskCover(button) {
+    try {
+      const file = await photoFile(button.dataset.edit, button.dataset.photoId);
+      if (!button.isConnected || !token) return;
+      const url = URL.createObjectURL(file);
+      coverUrls.add(url);
+      const image = button.querySelector("img");
+      image.addEventListener("load", () => { image.hidden = false; }, { once: true });
+      image.addEventListener("error", () => {
+        URL.revokeObjectURL(url);
+        coverUrls.delete(url);
+      }, { once: true });
+      image.src = url;
+    } catch { /* The View photo button remains available if the preview fails. */ }
+  }
+
   function taskCard(task, flashId) {
     const created = `<span>${icon("calendar")} Created ${time(task.createdAt)}</span>`;
     const due = task.dueDate ? `<span>${icon("calendar")} Due <time datetime="${escape(task.dueDate)}">${escape(formatDate(new Date(task.dueDate), "due"))}</time></span>` : "";
@@ -144,6 +198,7 @@
         ${task.description ? `<p class="task-description">${escape(task.description)}</p>` : ""}
         <div class="task-dates">${created}${task.status === "done" ? completed : due}${attached}</div>
       </div>
+      ${taskCover(task)}
       <footer class="task-footer">
         <div class="task-owner">${avatar(task.assignee)}${claimPicker(task)}</div>
         <div class="task-actions">
@@ -154,6 +209,7 @@
   }
 
   function renderBoard(flashId) {
+    releaseTaskCovers();
     const onBoard = tasks.filter(task => !task.archivedAt);
     const visible = onBoard.filter(task => matches(task));
     const clear = onBoard.some(task => task.status === "done") ?
@@ -177,6 +233,10 @@
         <div class="lane-tasks">${list.length ? list.map(task => taskCard(task, flashId)).join("") : `<div class="empty-lane">${empty}</div>`}</div>
       </section>`;
     }).join("");
+    for (const cover of board.querySelectorAll(".task-photo")) {
+      if (coverObserver) coverObserver.observe(cover);
+      else loadTaskCover(cover);
+    }
     return visible.length === 1 ? "1 task" : `${visible.length} tasks`;
   }
 
@@ -263,6 +323,8 @@
   function signOut(message = "Enter the team password to open the shared board.") {
     token = "";
     tasks = [];
+    releaseTaskCovers();
+    photoFiles.clear();
     board.replaceChildren();
     history.replaceChildren();
     form.reset();
@@ -370,6 +432,7 @@
       draft.attachments.push(...images);
       attachmentError("");
       renderAttachments();
+      if (!photoPreview) previewPhoto(images[0].id, false);
     } catch (error) {
       if (draft === activeDraft) attachmentError(error.message);
     } finally {
@@ -388,16 +451,16 @@
     $("photo-download").removeAttribute("href");
   }
 
-  async function previewPhoto(id) {
+  async function previewPhoto(id, jump = true) {
     const image = draft.attachments.find(item => item.kind === "image" && item.id === id);
     if (!image) return;
     closePhoto();
-    const preview = { id, url: "" };
+    const preview = { id, url: "", jump };
     photoPreview = preview;
     $("photo-preview").hidden = false;
     $("photo-status").textContent = "Loading photo…";
     try {
-      const blob = draft.photos.get(id) || await store.photo(token, draft.id, id);
+      const blob = draft.photos.get(id) || await photoFile(draft.id, id);
       if (photoPreview !== preview) return;
       preview.url = URL.createObjectURL(new Blob([blob], { type: image.contentType }));
       $("photo-status").textContent = image.name;
@@ -409,7 +472,7 @@
       picture.alt = image.name;
       picture.src = preview.url;
       picture.hidden = false;
-      $("photo-preview").scrollIntoView({ block: "nearest" });
+      if (jump) $("photo-preview").scrollIntoView({ block: "nearest" });
     } catch (error) {
       if (photoPreview !== preview) return;
       if (error.status === 401) signOut(error.message);
@@ -417,7 +480,7 @@
     }
   }
 
-  function openEditor(status = "todo", task = null) {
+  function openEditor(status = "todo", task = null, photoId = "") {
     if (!ready || saving) return;
     form.reset();
     draft = { id: task?.id || newId(), task, attachments: [...(task?.attachments || [])], photos: new Map() };
@@ -446,6 +509,8 @@
     form.elements.dueDate.value = task?.dueDate || "";
     editor.showModal();
     form.elements.title.focus();
+    const firstPhoto = photoId || draft.attachments.find(item => item.kind === "image")?.id;
+    if (firstPhoto) previewPhoto(firstPhoto, Boolean(photoId));
   }
 
   async function save(operation, message, photos) {
@@ -550,7 +615,7 @@
     if (!button) return;
     if (button.dataset.edit) {
       const task = tasks.find(item => item.id === button.dataset.edit);
-      if (task) openEditor(task.status, task);
+      if (task) openEditor(task.status, task, button.dataset.photoId);
     } else if (button.dataset.add) {
       openEditor(button.dataset.add);
     } else if (button.dataset.move) {
@@ -606,6 +671,9 @@
     }
   });
   $("close-photo").addEventListener("click", closePhoto);
+  $("photo-image").addEventListener("load", () => {
+    if (photoPreview?.jump) $("photo-preview").scrollIntoView({ block: "nearest" });
+  });
   $("photo-image").addEventListener("error", () => {
     if (!photoPreview) return;
     $("photo-image").hidden = true;
