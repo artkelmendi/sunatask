@@ -2,12 +2,9 @@
   "use strict";
 
   const {
-    creators, assignees, priorities, statuses, mutate, attachmentLimits, attachmentLink, attachmentPhoto,
+    creators, assignees, priorities, statuses, attachmentLimits, attachmentLink, attachmentPhoto,
   } = window.SunaModel;
   const store = window.SunaStorage;
-  const demo = new URLSearchParams(location.search).get("demo") === "1" ||
-    location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-  const demoKey = "sunatask-demo-v1";
   const sessionKey = "sunatask-session-v2";
   const lastCreatorKey = "sunatask-creator";
   const $ = id => document.getElementById(id);
@@ -23,7 +20,6 @@
   const board = $("board");
   const boardSwitch = $("board-switch");
   const history = $("history");
-  const demoPhotos = new Map();
   let tasks = [];
   let token = readStorage(sessionKey);
   let view = "board";
@@ -80,33 +76,6 @@
     const items = Array.isArray(values) ? values.map(value => [value, value]) : Object.entries(values);
     const empty = placeholder ? `<option value="">${placeholder}</option>` : "";
     return empty + items.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
-  }
-
-  function sampleTasks() {
-    const examples = [
-      ["New collection artwork", "Prepare a cover, carousel, and story variants.", "Anjesa", "", "high", "todo", 3, 4],
-      ["Instagram Story templates", "Design three templates for weekly announcements.", "Agoni", "Egonisi", "normal", "todo", 2, 6],
-      ["Homepage banner", "Adapt the artwork for desktop and mobile.", "Loci", "Arti", "high", "doing", 4, 2],
-      ["Ad formats", "Export square and vertical versions.", "Arti", "Egonisi", "normal", "doing", 3, 3],
-      ["Store window graphics", "Prepare print-ready files for the retail team.", "Anjesa", "Egonisi", "normal", "done", 6],
-      ["Reel covers", "Update the covers with the campaign type.", "Egonisi", "Arti", "low", "done", 8],
-    ];
-    const offset = days => new Date(Date.now() + days * 86400000).toISOString();
-    return examples.reduce((list, [title, description, creator, assignee, priority, status, age, due], index) => {
-      const id = "shembull-" + (index + 1);
-      const fields = { title, description, creator, assignee, priority, status: status === "done" ? "todo" : status, dueDate: due ? offset(due).slice(0, 10) : "" };
-      const created = mutate(list, { type: "create", id, fields }, offset(-age));
-      if (status !== "done") return created.tasks;
-      return mutate(created.tasks, { type: "move", id, status, revision: 1 }, offset(-age + 5)).tasks;
-    }, []);
-  }
-
-  function readDemo() {
-    try {
-      const saved = JSON.parse(readStorage(demoKey));
-      if (Array.isArray(saved)) return saved;
-    } catch { /* Start with a fresh demonstration if local data is unreadable. */ }
-    return sampleTasks();
   }
 
   function newId() {
@@ -185,7 +154,10 @@
   }
 
   function renderBoard(flashId) {
-    const visible = tasks.filter(task => matches(task));
+    const onBoard = tasks.filter(task => !task.archivedAt);
+    const visible = onBoard.filter(task => matches(task));
+    const clear = onBoard.some(task => task.status === "done") ?
+      '<button type="button" class="button secondary done-clear" data-clear-done title="Clear completed cards from the board and keep them in History">Clear Done</button>' : "";
     const filterActive = Boolean($("search").value.trim() || $("person-filter").value || $("priority-filter").value);
     const weight = { high: 0, normal: 1, low: 2 };
     board.innerHTML = Object.entries(statuses).map(([key, name]) => {
@@ -193,13 +165,14 @@
       boardSwitch.querySelector(`[data-lane="${key}"] span`).textContent = list.length;
       list.sort((a, b) => key === "done" ? b.completedAt.localeCompare(a.completedAt) :
         weight[a.priority] - weight[b.priority] || b.createdAt.localeCompare(a.createdAt));
-      const add = key !== "done" ? `<button type="button" class="icon-button" data-add="${key}" title="Add task" aria-label="Add task to ${name}">${icon("plus")}</button>` : "";
+      const action = key === "done" ? clear :
+        `<button type="button" class="icon-button" data-add="${key}" title="Add task" aria-label="Add task to ${name}">${icon("plus")}</button>`;
       const empty = filterActive ? "No tasks match these filters." :
-        key === "done" ? "No completed tasks yet." : key === "doing" ? "No tasks in progress." :
+        key === "done" ? "No completed tasks on the board." : key === "doing" ? "No tasks in progress." :
           '<button type="button" data-add="todo">Create a task</button>';
       return `<section class="lane" data-status="${key}" aria-labelledby="lane-${key}">
         <header class="lane-header"><span class="lane-symbol">${icon(key)}</span>
-          <h2 id="lane-${key}">${name}</h2><span class="lane-count">${list.length}</span>${add}
+          <h2 id="lane-${key}">${name}</h2><span class="lane-count">${list.length}</span>${action}
         </header>
         <div class="lane-tasks">${list.length ? list.map(task => taskCard(task, flashId)).join("") : `<div class="empty-lane">${empty}</div>`}</div>
       </section>`;
@@ -271,7 +244,7 @@
   function reflectReady() {
     $("content").hidden = !ready;
     $("new-task").disabled = !ready;
-    $("sign-out").hidden = demo || !token;
+    $("sign-out").hidden = !token;
     if (ready) {
       $("access").hidden = true;
       render();
@@ -283,7 +256,6 @@
     reflectReady();
     $("access").hidden = false;
     $("access-form").hidden = mode !== "password";
-    $("demo-link").hidden = false;
     $("access-title").textContent = { password: "Sign in to the team board", error: "Couldn’t open the board" }[mode];
     $("access-text").textContent = message;
   }
@@ -304,13 +276,17 @@
   }
 
   async function refresh(showFeedback = false) {
-    if (demo || fetching || saving || dragged || !token) return false;
+    if (fetching || saving || dragged || !token) return false;
     fetching = true;
     const activeToken = token;
     if (!ready) syncStatus("loading", "Loading", true);
     try {
       const result = await store.read(activeToken);
       if (token !== activeToken) return false;
+      if (typeof result.token === "string") {
+        token = result.token;
+        saveStorage(sessionKey, token);
+      }
       const opening = !ready;
       const changed = JSON.stringify(tasks) !== JSON.stringify(result.tasks);
       tasks = result.tasks;
@@ -421,10 +397,8 @@
     $("photo-preview").hidden = false;
     $("photo-status").textContent = "Loading photo…";
     try {
-      const local = draft.photos.get(id) || demoPhotos.get(id);
-      const blob = local || (!demo && await store.photo(token, draft.id, id));
+      const blob = draft.photos.get(id) || await store.photo(token, draft.id, id);
       if (photoPreview !== preview) return;
-      if (!blob) throw new Error("This demo photo is no longer available.");
       preview.url = URL.createObjectURL(new Blob([blob], { type: image.contentType }));
       $("photo-status").textContent = image.name;
       const download = $("photo-download");
@@ -450,7 +424,8 @@
     $("editor-title").textContent = task ? "Task details" : "New task";
     $("editor-meta").textContent = task ?
       [`Created on ${formatDate(new Date(task.createdAt), "full")} by ${task.creator}`,
-        task.completedAt && `Completed on ${formatDate(new Date(task.completedAt), "full")}`].filter(Boolean).join("\n") : "";
+        task.completedAt && `Completed on ${formatDate(new Date(task.completedAt), "full")}`,
+        task.archivedAt && "Cleared from the board"].filter(Boolean).join("\n") : "";
     $("form-error").hidden = true;
     $("save-task").textContent = task ? "Save changes" : "Create task";
     $("finish-task").hidden = !task || task.status === "done";
@@ -477,29 +452,14 @@
     if (!ready || saving || fetching) throw new Error("The board is syncing. Try again in a moment.");
     saving = true;
     try {
-      if (demo) {
-        const next = mutate(tasks, operation).tasks;
-        const previous = tasks.find(task => task.id === operation.id)?.attachments || [];
-        const current = next.find(task => task.id === operation.id)?.attachments || [];
-        for (const image of previous) {
-          if (!current.some(item => item.id === image.id)) demoPhotos.delete(image.id);
-        }
-        if (photos) for (const [id, file] of photos) demoPhotos.set(id, file);
-        const persisted = next.map(task => task.attachments?.some(item => item.kind === "image") ?
-          { ...task, attachments: task.attachments.filter(item => item.kind !== "image") } : task);
-        if (!saveStorage(demoKey, JSON.stringify(persisted))) notice("Demo changes will be lost when you close this page.");
-        else if (photos?.size) notice("Demo photos stay in this tab until you reload. Tasks and links stay in this browser.");
-        tasks = next;
-      } else {
-        syncStatus("loading", photos?.size ? "Uploading photos" : "Saving", true);
-        tasks = await store.save(token, operation, photos);
-        notice("");
-        syncStatus("live", "Synced");
-      }
+      syncStatus("loading", photos?.size ? "Uploading photos" : "Saving", true);
+      tasks = await store.save(token, operation, photos);
+      notice("");
+      syncStatus("live", "Synced");
       render(operation.id);
       toast(message);
     } catch (error) {
-      if (!demo) syncStatus("error", "Retry sync");
+      syncStatus("error", "Retry sync");
       throw error;
     } finally {
       saving = false;
@@ -529,6 +489,27 @@
       if (error.status === 401) signOut(error.message);
       else if (error.status === 409) await refresh();
       toast(error.message, true);
+    }
+  }
+
+  async function clearDone(button) {
+    if (saving) return;
+    const completed = tasks.filter(task => task.status === "done" && !task.archivedAt);
+    const through = completed.reduce((latest, task) => task.completedAt > latest ? task.completedAt : latest, "");
+    if (!through) return;
+    const hadFocus = document.activeElement === button;
+    button.disabled = true;
+    try {
+      await save({ type: "clearDone", through }, "Done cleared. Completed tasks are in History.");
+      if (hadFocus) {
+        const doneTab = boardSwitch.querySelector('[data-lane="done"]');
+        (doneTab.getClientRects().length ? doneTab : document.querySelector('[data-view="history"]')).focus({ preventScroll: true });
+      }
+    } catch (error) {
+      if (error.status === 401) signOut(error.message);
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -576,6 +557,8 @@
       move(button.closest("[data-id]").dataset.id, button.dataset.move, event.detail === 0);
     } else if (button.dataset.claim) {
       claim(button.closest("[data-id]").dataset.id, button.dataset.claim);
+    } else if (button.hasAttribute("data-clear-done")) {
+      clearDone(button);
     }
   });
 
@@ -701,7 +684,8 @@
     try {
       token = await store.signIn(values.get("password"));
       $("password").value = "";
-      if (await refresh()) saveStorage(sessionKey, values.has("remember") ? token : "");
+      const remembered = saveStorage(sessionKey, token);
+      if (await refresh() && !remembered) notice("This browser couldn’t keep you signed in.");
     } catch (error) {
       $("access-text").textContent = error.message;
       $("password").select();
@@ -711,23 +695,8 @@
   });
 
   setView("board", false);
-  if (demo) {
-    tasks = readDemo();
-    ready = true;
-    syncStatus("demo", "Demo", true);
-    notice("Demo tasks and changes stay in this browser.");
-    reflectReady();
-    animateIn($("content"));
-    window.addEventListener("storage", event => {
-      if (event.key !== demoKey) return;
-      tasks = readDemo();
-      render();
-    });
-  } else {
-    saveStorage("sunatask-team-key-v1", "");
-    if (token) refresh();
-    else signOut();
-    window.setInterval(() => { if (!document.hidden && ready) refresh(); }, 30000);
-    window.addEventListener("focus", () => { if (ready) refresh(); });
-  }
+  if (token) refresh();
+  else signOut();
+  window.setInterval(() => { if (!document.hidden && ready) refresh(); }, 30000);
+  window.addEventListener("focus", () => { if (ready) refresh(); });
 })();

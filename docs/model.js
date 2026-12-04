@@ -106,6 +106,19 @@
   }
 
   function mutate(tasks, operation, now = new Date().toISOString()) {
+    if (operation?.type === "clearDone") {
+      const through = typeof operation.through === "string" ? new Date(operation.through) : new Date(NaN);
+      if (!Number.isFinite(through.valueOf()) || through.toISOString() !== operation.through) {
+        throw new TaskError("Refresh the board before clearing Done.");
+      }
+      let changed = false;
+      const next = tasks.map(task => {
+        if (task.status !== "done" || task.archivedAt || !task.completedAt || task.completedAt > operation.through) return task;
+        changed = true;
+        return { ...task, archivedAt: now, revision: task.revision + 1 };
+      });
+      return { tasks: changed ? next : tasks, changed };
+    }
     if (!operation || !validId(operation.id)) {
       throw new TaskError("Invalid task request.");
     }
@@ -140,7 +153,10 @@
       throw new TaskError("Invalid task action.");
     }
     if (next.status === "done" && current.status !== "done") next = complete(next, now);
-    if (next.status !== "done") next.completedAt = null;
+    if (next.status !== "done") {
+      next.completedAt = null;
+      delete next.archivedAt;
+    }
     next.revision += 1;
     return { tasks: tasks.map(task => task.id === next.id ? next : task), changed: true, task: next };
   }

@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#38141e">
   <meta name="description" content="SunaSport’s design team task board.">
   <title>SunaTask · SunaSport</title>
-  <link rel="stylesheet" href="./styles.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=3">
   <script src="./model.js" defer></script>
   <script src="./storage.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=3" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -91,9 +91,7 @@
             <input name="password" id="password" type="password" required maxlength="128" autocomplete="current-password" spellcheck="false">
             <button type="submit" class="button primary">Sign in</button>
           </div>
-          <label class="checkbox"><input type="checkbox" name="remember" checked> Remember me on this device</label>
         </form>
-        <a href="?demo=1" id="demo-link" class="button secondary" hidden>Open demo</a>
       </section>
       <p class="notice" id="notice" role="status" hidden></p>
       <div id="content" hidden>
