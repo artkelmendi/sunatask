@@ -6,7 +6,7 @@
   const demo = new URLSearchParams(location.search).get("demo") === "1" ||
     location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const demoKey = "sunatask-demo-v1";
-  const sessionKey = "sunatask-team-key-v1";
+  const sessionKey = "sunatask-session-v2";
   const lastCreatorKey = "sunatask-creator";
   const $ = id => document.getElementById(id);
   const months = ["janar", "shkurt", "mars", "prill", "maj", "qershor", "korrik", "gusht", "shtator", "tetor", "nëntor", "dhjetor"];
@@ -276,7 +276,7 @@
     $("access-text").textContent = message;
   }
 
-  function signOut(message = "Vendos çelësin që të ka dhënë Arti për të hapur tabelën e përbashkët.") {
+  function signOut(message = "Vendos fjalëkalimin e ekipit për të hapur tabelën e përbashkët.") {
     token = "";
     tasks = [];
     board.replaceChildren();
@@ -490,16 +490,13 @@
     const submit = event.target.querySelector("button");
     const values = new FormData(event.target);
     submit.disabled = true;
-    const key = values.get("password").trim();
     try {
-      if (!store.validKey(key)) {
-        $("access-text").textContent = "Kopjo çelësin e plotë të ekipit nga GitHub.";
-        $("password").focus();
-        return;
-      }
-      token = key;
-      if (await refresh()) saveStorage(sessionKey, values.has("remember") ? key : "");
+      token = await store.signIn(values.get("password"));
       $("password").value = "";
+      if (await refresh()) saveStorage(sessionKey, values.has("remember") ? token : "");
+    } catch (error) {
+      $("access-text").textContent = error.message;
+      $("password").select();
     } finally {
       submit.disabled = false;
     }
@@ -519,6 +516,7 @@
       render();
     });
   } else {
+    saveStorage("sunatask-team-key-v1", "");
     if (token) refresh();
     else signOut();
     window.setInterval(() => { if (!document.hidden && ready) refresh(); }, 30000);
