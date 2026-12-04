@@ -9,16 +9,17 @@
   const sessionKey = "sunatask-session-v2";
   const lastCreatorKey = "sunatask-creator";
   const $ = id => document.getElementById(id);
-  const months = ["janar", "shkurt", "mars", "prill", "maj", "qershor", "korrik", "gusht", "shtator", "tetor", "nëntor", "dhjetor"];
-  const shortMonths = ["jan.", "shk.", "mar.", "pri.", "maj", "qer.", "korr.", "gush.", "sht.", "tet.", "nën.", "dhj."];
-  const weekdays = { Mon: "E hënë", Tue: "E martë", Wed: "E mërkurë", Thu: "E enjte", Fri: "E premte", Sat: "E shtunë", Sun: "E diel" };
-  const dateParts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Tirane", year: "numeric", month: "numeric", day: "numeric",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short",
-  });
+  const timeZone = "Europe/Tirane";
+  const dateFormats = {
+    today: new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "long", day: "numeric", month: "long" }),
+    day: new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" }),
+    full: new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "medium", timeStyle: "short" }),
+    due: new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }),
+  };
   const editor = $("editor");
   const form = $("task-form");
   const board = $("board");
+  const boardSwitch = $("board-switch");
   const history = $("history");
   let tasks = [];
   let token = readStorage(sessionKey);
@@ -53,6 +54,7 @@
   }
 
   function avatar(name) {
+    if (!name) return '<span class="unassigned">Unassigned</span>';
     return `<span class="assignee"><span class="avatar ${escape(name.toLowerCase())}" aria-hidden="true">${escape(name[0])}</span>${escape(name)}</span>`;
   }
 
@@ -61,23 +63,13 @@
   }
 
   function formatDate(date, detail = "day") {
-    const { day, month, year, hour, minute, weekday } = Object.fromEntries(
-      dateParts.formatToParts(date).map(part => [part.type, part.value])
-    );
-    if (detail === "today") return `${weekdays[weekday]}, ${day} ${months[Number(month) - 1]}`;
-    const short = `${day} ${shortMonths[Number(month) - 1]}`;
-    return detail === "full" ? `${short} ${year}, ${hour}:${minute}` : short;
+    return dateFormats[detail].format(date);
   }
 
   function time(value, detail = "day", label = "") {
     const date = new Date(value);
     const title = formatDate(date, "full");
     return `<time datetime="${escape(value)}" title="${escape(title)}" data-label="${label}">${escape(detail === "full" ? title : formatDate(date))}</time>`;
-  }
-
-  function deadline(value) {
-    const [year, month, day] = value.split("-");
-    return `${Number(day)} ${shortMonths[Number(month) - 1]} ${year}`;
   }
 
   function options(values, placeholder) {
@@ -88,12 +80,12 @@
 
   function sampleTasks() {
     const examples = [
-      ["Vizualet e koleksionit të ri", "Përgatit kopertinën, karuselin dhe versionet për story.", "Anjesa", "Arti", "high", "todo", 3, 4],
-      ["Modelet për Instagram Stories", "Përgatit tri modele për njoftimet e javës.", "Agoni", "Egonisi", "normal", "todo", 2, 6],
-      ["Baneri për faqen kryesore", "Përshtat vizualin për desktop dhe celular.", "Loci", "Arti", "high", "doing", 4, 2],
-      ["Formatet për reklamat", "Eksporto vizualet katrore dhe vertikale.", "Arti", "Egonisi", "normal", "doing", 3, 3],
-      ["Materialet për vitrinën", "Përgatit versionin për shtyp për ekipin e dyqanit.", "Anjesa", "Egonisi", "normal", "done", 6],
-      ["Kopertinat për Reels", "Përditëso kopertinat me tipografinë e fushatës.", "Egonisi", "Arti", "low", "done", 8],
+      ["New collection artwork", "Prepare a cover, carousel, and story variants.", "Anjesa", "", "high", "todo", 3, 4],
+      ["Instagram Story templates", "Design three templates for weekly announcements.", "Agoni", "Egonisi", "normal", "todo", 2, 6],
+      ["Homepage banner", "Adapt the artwork for desktop and mobile.", "Loci", "Arti", "high", "doing", 4, 2],
+      ["Ad formats", "Export square and vertical versions.", "Arti", "Egonisi", "normal", "doing", 3, 3],
+      ["Store window graphics", "Prepare print-ready files for the retail team.", "Anjesa", "Egonisi", "normal", "done", 6],
+      ["Reel covers", "Update the covers with the campaign type.", "Egonisi", "Arti", "low", "done", 8],
     ];
     const offset = days => new Date(Date.now() + days * 86400000).toISOString();
     return examples.reduce((list, [title, description, creator, assignee, priority, status, age, due], index) => {
@@ -139,28 +131,35 @@
   }
 
   function normalize(text) {
-    return text.toLocaleLowerCase("sq").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+    return text.toLocaleLowerCase("en").normalize("NFD").replace(/\p{Diacritic}/gu, "");
   }
 
   function matches(task, completion = task) {
     const query = normalize($("search").value.trim());
     const assignee = $("person-filter").value;
     const rank = $("priority-filter").value;
-    const searchable = normalize([completion.title, task.description, task.creator, completion.assignee].join(" "));
-    return (!assignee || completion.assignee === assignee) && (!rank || completion.priority === rank) && searchable.includes(query);
+    const searchable = normalize([completion.title, task.description, task.creator, completion.assignee || "Unassigned"].join(" "));
+    const assigneeMatches = !assignee || (assignee === "unassigned" ? !completion.assignee : completion.assignee === assignee);
+    return assigneeMatches && (!rank || completion.priority === rank) && searchable.includes(query);
+  }
+
+  function claimPicker(task) {
+    if (task.assignee || task.status === "done") return "";
+    const names = assignees.map(name => `<button type="button" data-claim="${name}" aria-label="Claim as ${name}">${name}</button>`).join("");
+    return `<details class="claim"><summary>Claim task</summary><div class="claim-options">${names}</div></details>`;
   }
 
   function taskCard(task, flashId) {
-    const created = `<span>${icon("calendar")} Krijuar ${time(task.createdAt)}</span>`;
-    const due = task.dueDate ? `<span>${icon("calendar")} Afati <time datetime="${escape(task.dueDate)}">${escape(deadline(task.dueDate))}</time></span>` : "";
-    const completed = `<span class="complete">${icon("check")} Përfunduar ${task.completedAt ? time(task.completedAt) : ""}</span>`;
-    const action = task.status === "todo" ? ["doing", "Fillo detyrën", "arrow"] :
-      task.status === "doing" ? ["done", "Përfundo detyrën", "check"] : ["todo", "Rihap detyrën", "back"];
+    const created = `<span>${icon("calendar")} Created ${time(task.createdAt)}</span>`;
+    const due = task.dueDate ? `<span>${icon("calendar")} Due <time datetime="${escape(task.dueDate)}">${escape(formatDate(new Date(task.dueDate), "due"))}</time></span>` : "";
+    const completed = `<span class="complete">${icon("check")} Completed ${task.completedAt ? time(task.completedAt) : ""}</span>`;
+    const action = task.status === "todo" ? ["doing", "Start", "arrow"] :
+      task.status === "doing" ? ["done", "Complete", "check"] : ["todo", "Reopen", "back"];
     const actionLabel = `${action[1]} · ${task.title}`;
     const finishClass = action[0] === "done" ? " finish" : "";
     return `<article class="task${task.id === flashId ? " flash" : ""}" draggable="true" data-id="${escape(task.id)}">
       <div class="task-body">
-        <button type="button" class="task-open" data-edit="${escape(task.id)}" aria-label="Hap detyrën · ${escape(task.title)}"></button>
+        <button type="button" class="task-open" data-edit="${escape(task.id)}" aria-label="Open task · ${escape(task.title)}"></button>
         <div class="task-top">${priority(task.priority)}${icon("arrow")}</div>
         <h3>${escape(task.title)}</h3>
         ${task.description ? `<p class="task-description">${escape(task.description)}</p>` : ""}
@@ -168,7 +167,8 @@
       </div>
       <footer class="task-footer">${avatar(task.assignee)}
         <div class="task-actions">
-          <button type="button" class="icon-button${finishClass}" data-move="${action[0]}" aria-label="${escape(actionLabel)}" title="${action[1]}">${icon(action[2])}</button>
+          ${claimPicker(task)}
+          <button type="button" class="icon-button status-action${finishClass}" data-move="${action[0]}" aria-label="${escape(actionLabel)}" title="${action[1]}">${icon(action[2])}<span>${action[1]}</span></button>
         </div>
       </footer>
     </article>`;
@@ -180,12 +180,13 @@
     const weight = { high: 0, normal: 1, low: 2 };
     board.innerHTML = Object.entries(statuses).map(([key, name]) => {
       const list = visible.filter(task => task.status === key);
+      boardSwitch.querySelector(`[data-lane="${key}"] span`).textContent = list.length;
       list.sort((a, b) => key === "done" ? b.completedAt.localeCompare(a.completedAt) :
         weight[a.priority] - weight[b.priority] || b.createdAt.localeCompare(a.createdAt));
-      const add = key !== "done" ? `<button type="button" class="icon-button" data-add="${key}" title="Shto detyrë" aria-label="Shto detyrë te ${name}">${icon("plus")}</button>` : "";
-      const empty = filterActive ? "Asnjë detyrë me këta filtra." :
-        key === "done" ? "Asnjë detyrë e përfunduar." : key === "doing" ? "Asnjë detyrë në punë." :
-          '<button type="button" data-add="todo">Krijo një detyrë</button>';
+      const add = key !== "done" ? `<button type="button" class="icon-button" data-add="${key}" title="Add task" aria-label="Add task to ${name}">${icon("plus")}</button>` : "";
+      const empty = filterActive ? "No tasks match these filters." :
+        key === "done" ? "No completed tasks yet." : key === "doing" ? "No tasks in progress." :
+          '<button type="button" data-add="todo">Create a task</button>';
       return `<section class="lane" data-status="${key}" aria-labelledby="lane-${key}">
         <header class="lane-header"><span class="lane-symbol">${icon(key)}</span>
           <h2 id="lane-${key}">${name}</h2><span class="lane-count">${list.length}</span>${add}
@@ -193,7 +194,7 @@
         <div class="lane-tasks">${list.length ? list.map(task => taskCard(task, flashId)).join("") : `<div class="empty-lane">${empty}</div>`}</div>
       </section>`;
     }).join("");
-    return visible.length === 1 ? "1 detyrë" : `${visible.length} detyra`;
+    return visible.length === 1 ? "1 task" : `${visible.length} tasks`;
   }
 
   function renderHistory() {
@@ -201,16 +202,16 @@
       .filter(entry => matches(task, entry))
       .map(entry => ({ task, entry })))
       .sort((a, b) => b.entry.at.localeCompare(a.entry.at));
-    const head = '<div class="history-head" aria-hidden="true"><span>Detyra</span><span>Dizajneri</span><span>Prioriteti</span><span>Krijuar</span><span>Përfunduar</span></div>';
+    const head = '<div class="history-head" aria-hidden="true"><span>Task</span><span>Assignee</span><span>Priority</span><span>Created</span><span>Completed</span></div>';
     const rows = entries.map(({ task, entry }) => `<article class="history-row">
       <button type="button" class="history-title" data-edit="${escape(task.id)}">${escape(entry.title)}</button>
       ${avatar(entry.assignee)}${priority(entry.priority)}
-      ${time(task.createdAt, "full", "Krijuar")}${time(entry.at, "full", "Përfunduar")}
+      ${time(task.createdAt, "full", "Created")}${time(entry.at, "full", "Completed")}
     </article>`).join("");
     history.innerHTML = rows ? head + rows :
       `<div class="history-empty">${icon("history")}<p>${tasks.some(task => task.completions.length) ?
-        "Asnjë përfundim me këta filtra." : "Detyrat shfaqen këtu sapo të përfundohen."}</p></div>`;
-    return entries.length === 1 ? "1 përfundim" : `${entries.length} përfundime`;
+        "No completed tasks match these filters." : "Completed tasks appear here."}</p></div>`;
+    return entries.length === 1 ? "1 completion" : `${entries.length} completions`;
   }
 
   function render(flashId = "") {
@@ -223,7 +224,7 @@
 
   function focusTask(id) {
     const visible = view === "board" ? board : history;
-    const button = Array.from(visible.querySelectorAll("[data-edit]")).find(item => item.dataset.edit === id);
+    const button = Array.from(visible.querySelectorAll("[data-edit]")).find(item => item.dataset.edit === id && item.getClientRects().length);
     (button || $("new-task")).focus({ preventScroll: true });
   }
 
@@ -235,14 +236,15 @@
   function setView(next, animate = true) {
     view = next;
     const isBoard = next === "board";
-    $("page-title").textContent = isBoard ? "Tabela e detyrave" : "Historiku i përfundimeve";
-    $("breadcrumb-page").textContent = isBoard ? "Tabela" : "Historiku";
-    $("subtitle").textContent = isBoard ? formatDate(new Date(), "today") : "Përfundimet më të fundit shfaqen në krye.";
+    $("page-title").textContent = isBoard ? "Task board" : "Completion history";
+    $("breadcrumb-page").textContent = isBoard ? "Board" : "History";
+    $("subtitle").textContent = isBoard ? formatDate(new Date(), "today") : "Most recent completions first.";
     document.querySelectorAll("[data-view]").forEach(button => {
       if (button.dataset.view === next) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
     board.hidden = !isBoard;
+    boardSwitch.hidden = !isBoard;
     history.hidden = isBoard;
     render();
     if (animate && ready) animateIn(isBoard ? board : history);
@@ -272,11 +274,11 @@
     $("access").hidden = false;
     $("access-form").hidden = mode !== "password";
     $("demo-link").hidden = false;
-    $("access-title").textContent = { password: "Hyr në tabelën e ekipit", error: "Tabela s’u hap" }[mode];
+    $("access-title").textContent = { password: "Sign in to the team board", error: "Couldn’t open the board" }[mode];
     $("access-text").textContent = message;
   }
 
-  function signOut(message = "Vendos fjalëkalimin e ekipit për të hapur tabelën e përbashkët.") {
+  function signOut(message = "Enter the team password to open the shared board.") {
     token = "";
     tasks = [];
     board.replaceChildren();
@@ -287,7 +289,7 @@
     saveStorage(sessionKey, "");
     $("password").value = "";
     notice("");
-    syncStatus("locked", "Qasje e mbrojtur", true);
+    syncStatus("locked", "Locked", true);
     showAccess("password", message);
   }
 
@@ -295,7 +297,7 @@
     if (demo || fetching || saving || dragged || !token) return false;
     fetching = true;
     const activeToken = token;
-    if (!ready) syncStatus("loading", "Duke u hapur", true);
+    if (!ready) syncStatus("loading", "Loading", true);
     try {
       const result = await store.read(activeToken);
       if (token !== activeToken) return false;
@@ -304,21 +306,21 @@
       tasks = result.tasks;
       ready = true;
       notice("");
-      syncStatus("live", "E sinkronizuar");
+      syncStatus("live", "Synced");
       if (opening) {
         reflectReady();
         animateIn($("content"));
       } else if (changed) {
         render();
       }
-      if (showFeedback) toast("Tabela u rifreskua.");
+      if (showFeedback) toast("Board refreshed.");
       return true;
     } catch (error) {
       if (token !== activeToken) return false;
       if (error.status === 401) {
         signOut(error.message);
       } else {
-        syncStatus("error", "Rifresko tabelën");
+        syncStatus("error", "Retry sync");
         if (ready) notice(error.message);
         else showAccess("error", error.message);
       }
@@ -332,16 +334,16 @@
     if (!ready || saving) return;
     form.reset();
     draft = { id: task?.id || newId(), task };
-    $("editor-title").textContent = task ? "Detajet e detyrës" : "Detyrë e re";
+    $("editor-title").textContent = task ? "Task details" : "New task";
     $("editor-meta").textContent = task ?
-      [`Krijuar më ${formatDate(new Date(task.createdAt), "full")} nga ${task.creator}`,
-        task.completedAt && `Përfunduar më ${formatDate(new Date(task.completedAt), "full")}`].filter(Boolean).join("\n") : "";
+      [`Created on ${formatDate(new Date(task.createdAt), "full")} by ${task.creator}`,
+        task.completedAt && `Completed on ${formatDate(new Date(task.completedAt), "full")}`].filter(Boolean).join("\n") : "";
     $("form-error").hidden = true;
-    $("save-task").textContent = task ? "Ruaj ndryshimet" : "Krijo detyrën";
+    $("save-task").textContent = task ? "Save changes" : "Create task";
     form.elements.creator.disabled = Boolean(task);
     const previousCreator = readStorage(lastCreatorKey);
     form.elements.creator.value = task?.creator || (creators.includes(previousCreator) ? previousCreator : "");
-    form.elements.assignee.value = task?.assignee || $("person-filter").value;
+    form.elements.assignee.value = task?.assignee || "";
     form.elements.priority.value = task?.priority || "normal";
     form.elements.status.value = task?.status || status;
     form.elements.title.value = task?.title || "";
@@ -352,23 +354,23 @@
   }
 
   async function save(operation, message) {
-    if (!ready || saving || fetching) throw new Error("Tabela po rifreskohet. Provo pas pak.");
+    if (!ready || saving || fetching) throw new Error("The board is syncing. Try again in a moment.");
     saving = true;
     try {
       if (demo) {
         const next = mutate(tasks, operation).tasks;
-        if (!saveStorage(demoKey, JSON.stringify(next))) notice("Kjo pajisje s’i ruan ndryshimet e demonstrimit pas mbylljes së faqes.");
+        if (!saveStorage(demoKey, JSON.stringify(next))) notice("Demo changes will be lost when you close this page.");
         tasks = next;
       } else {
-        syncStatus("loading", "Duke ruajtur", true);
+        syncStatus("loading", "Saving", true);
         tasks = await store.save(token, operation);
         notice("");
-        syncStatus("live", "E sinkronizuar");
+        syncStatus("live", "Synced");
       }
       render(operation.id);
       toast(message);
     } catch (error) {
-      if (!demo) syncStatus("error", "Rifresko tabelën");
+      if (!demo) syncStatus("error", "Retry sync");
       throw error;
     } finally {
       saving = false;
@@ -378,8 +380,8 @@
   async function move(id, status, keyboard = false) {
     const task = tasks.find(item => item.id === id);
     if (!task || task.status === status || saving) return;
-    const message = status === "done" ? "Detyra u përfundua." :
-      task.status === "done" ? "Detyra u rihap." : `Detyra kaloi te «${statuses[status]}».`;
+    const message = status === "done" ? "Task completed." :
+      task.status === "done" ? "Task reopened." : `Moved to ${statuses[status]}.`;
     try {
       await save({ type: "move", id, status, revision: task.revision }, message);
       if (keyboard) focusTask(id);
@@ -389,8 +391,28 @@
     }
   }
 
-  form.elements.creator.innerHTML = options(creators, "Zgjidh krijuesin");
-  form.elements.assignee.innerHTML = options(assignees, "Zgjidh dizajnerin");
+  async function claim(id, assignee) {
+    const task = tasks.find(item => item.id === id);
+    if (!task || task.assignee || saving) return;
+    try {
+      await save({ type: "claim", id, assignee, revision: task.revision }, `Assigned to ${assignee}.`);
+    } catch (error) {
+      if (error.status === 401) signOut(error.message);
+      else if (error.status === 409) await refresh();
+      toast(error.message, true);
+    }
+  }
+
+  function setMobileStatus(status, animate = false) {
+    board.dataset.mobileStatus = status;
+    boardSwitch.querySelectorAll("[data-lane]").forEach(item => {
+      item.setAttribute("aria-pressed", String(item.dataset.lane === status));
+    });
+    if (animate) animateIn(board);
+  }
+
+  form.elements.creator.innerHTML = options(creators, "Select a creator");
+  form.elements.assignee.innerHTML = options(assignees, "Unassigned");
   form.elements.priority.innerHTML = options(priorities);
   form.elements.status.innerHTML = options(statuses);
 
@@ -408,6 +430,10 @@
   $("sync").addEventListener("click", () => refresh(true));
   $("sign-out").addEventListener("click", () => { if (!saving) signOut(); });
   $("new-task").addEventListener("click", () => openEditor());
+  boardSwitch.addEventListener("click", event => {
+    const button = event.target.closest("[data-lane]");
+    if (button && button.dataset.lane !== board.dataset.mobileStatus) setMobileStatus(button.dataset.lane, true);
+  });
 
   $("content").addEventListener("click", event => {
     const button = event.target.closest("button");
@@ -419,6 +445,8 @@
       openEditor(button.dataset.add);
     } else if (button.dataset.move) {
       move(button.closest("[data-id]").dataset.id, button.dataset.move, event.detail === 0);
+    } else if (button.dataset.claim) {
+      claim(button.closest("[data-id]").dataset.id, button.dataset.claim);
     }
   });
 
@@ -469,8 +497,9 @@
     $("save-task").disabled = true;
     $("form-error").hidden = true;
     try {
-      await save(operation, task ? "Ndryshimet u ruajtën." : "Detyra u krijua.");
+      await save(operation, task ? "Changes saved." : "Task created.");
       if (!task) saveStorage(lastCreatorKey, fields.creator);
+      if (view === "board") setMobileStatus(fields.status);
       editor.close();
       focusTask(id);
     } catch (error) {
@@ -506,8 +535,8 @@
   if (demo) {
     tasks = readDemo();
     ready = true;
-    syncStatus("demo", "Demonstrim", true);
-    notice("Detyrat shembull dhe ndryshimet ruhen vetëm në këtë shfletues.");
+    syncStatus("demo", "Demo", true);
+    notice("Demo tasks and changes stay in this browser.");
     reflectReady();
     animateIn($("content"));
     window.addEventListener("storage", event => {
