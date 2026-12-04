@@ -168,15 +168,22 @@ h1 { font-size: 2.6rem; font-weight: 750; line-height: 1.14; letter-spacing: -.0
 .task-dates span { display: inline-flex; align-items: center; gap: 5px; }
 .task-dates .icon { width: 14px; height: 14px; }
 .task-dates .complete { color: #3b6939; }
-.task-footer { min-height: 43px; display: flex; align-items: center; gap: 7px; border-top: 1px solid #f2e9eb; padding: 5px 8px 5px 12px; }
+.task-footer { min-height: 43px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; border-top: 1px solid #f2e9eb; padding: 5px 8px 5px 12px; }
+.task-owner { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .assignee { display: inline-flex; gap: 6px; align-items: center; min-width: 0; font-size: .8rem; font-weight: 650; }
 .unassigned { color: var(--muted); font-size: .8rem; font-weight: 600; }
 .task-footer .avatar { width: 23px; height: 23px; font-size: .7rem; }
 .task-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .task-actions .icon { width: 16px; height: 16px; }
-.task-actions .icon-button { width: 33px; height: 33px; }
-.status-action span { display: none; }
-.task-actions .finish:hover { background: #e5efda; color: #305b2b; }
+.status-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 33px;
+  padding: 0 7px; border: 1px solid transparent; border-radius: 7px; background: transparent;
+  color: var(--muted); font-size: .8rem; font-weight: 700; white-space: nowrap;
+  transition: background-color .18s, border-color .18s;
+}
+.status-action:hover { background: var(--well); color: var(--ink); }
+.finish { background: var(--accent-light); color: var(--accent-hover); border-color: #efd3d9; }
+.finish:hover:not(:disabled) { background: #f8d6de; color: #741223; border-color: #e9bdc8; }
 .claim { position: relative; }
 .claim summary {
   display: inline-flex; align-items: center; min-height: 33px; padding: 0 8px; border-radius: 7px;
@@ -243,6 +250,25 @@ h1 { font-size: 2.6rem; font-weight: 750; line-height: 1.14; letter-spacing: -.0
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .optional { color: var(--muted); font-weight: 500; }
 .form-error { color: #973e30; font-size: .85rem; }
+.attachments { min-width: 0; margin: 0; padding: 11px; border: 1px solid var(--line); border-radius: 10px; }
+.attachments legend { padding-inline: 5px; font-size: .88rem; font-weight: 700; }
+.attachment-link { display: flex; align-items: stretch; gap: 7px; margin-top: 8px; }
+.attachment-link input { flex: 1; min-width: 0; margin-top: 0; }
+.attachment-list { display: grid; gap: 4px; margin: 9px 0 0; padding: 0; list-style: none; }
+.attachment-list li { display: flex; align-items: center; gap: 5px; border-top: 1px solid var(--line); padding-top: 3px; }
+.attachment-item {
+  display: flex; align-items: center; gap: 7px; min-height: 44px; min-width: 0; flex: 1;
+  padding: 4px; text-align: left; background: transparent; border: 0; border-radius: 5px;
+  color: var(--accent-hover); font-size: .87rem;
+}
+.attachment-item span { overflow-wrap: anywhere; }
+.attachment-item:hover { text-decoration: underline; text-underline-offset: .2em; }
+.attachments .form-error { margin-top: 8px; }
+.photo-preview { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); padding: 8px; }
+.photo-preview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.photo-preview-bar p { min-width: 0; flex: 1 1 100px; padding-inline: 4px; font-size: .85rem; overflow-wrap: anywhere; }
+.photo-preview-bar .button { min-height: 36px; padding-inline: 7px; font-size: .8rem; }
+.photo-preview img { display: block; width: 100%; max-height: 320px; object-fit: contain; margin-top: 8px; }
 .toast {
   position: fixed; z-index: 4; bottom: 20px; right: 20px; max-width: min(420px, calc(100% - 40px)); padding: 12px 15px;
   border-radius: 10px; color: #fff5f7; background: #3f2028; font-weight: 600; font-size: .9rem;
@@ -323,10 +349,9 @@ h1 { font-size: 2.6rem; font-weight: 750; line-height: 1.14; letter-spacing: -.0
   .task-description { font-size: 1rem; }
   .task-dates { font-size: .88rem; }
   .assignee, .unassigned { font-size: .9rem; }
-  .task-actions .status-action { display: inline-flex; justify-content: center; align-items: center; gap: 5px; min-width: 44px; width: auto; height: 44px; padding-inline: 7px; font-size: .84rem; font-weight: 650; }
-  .status-action span { display: inline; }
+  .task-actions .status-action { min-width: 44px; min-height: 44px; font-size: .84rem; }
   .claim summary, .claim-options button { min-height: 44px; font-size: .88rem; }
-  .claim-options { top: auto; bottom: calc(100% + 4px); }
+  .claim-options { top: auto; bottom: calc(100% + 4px); left: 0; right: auto; }
   .empty-lane { min-height: 68px; }
   .history-head { display: none; }
   .history-row { grid-template-columns: 1fr 1fr; gap: 7px; padding: 11px; }
@@ -334,9 +359,12 @@ h1 { font-size: 2.6rem; font-weight: 750; line-height: 1.14; letter-spacing: -.0
   .history-title { grid-column: 1 / -1; min-height: 44px; font-size: 1rem; }
   .history-row time::before { content: attr(data-label) " "; display: block; color: var(--ink); font-weight: 650; }
   .history-row .priority { justify-self: start; }
-  .editor { margin: auto 0 0; width: 100%; max-width: none; max-height: calc(100dvh - 14px); border-radius: 16px 16px 0 0; }
+  .editor { margin: auto 0 0; width: 100%; max-width: none; max-height: calc(100dvh - 14px); border-radius: 16px 16px 0 0; scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   .editor-header .icon-button { width: 44px; height: 44px; }
-  .editor-actions { position: sticky; bottom: 0; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  .editor-actions { position: sticky; bottom: 0; flex-wrap: wrap; gap: 6px; padding: 12px 10px max(14px, env(safe-area-inset-bottom)); }
+  .editor-actions .button { min-height: 44px; padding-inline: 9px; font-size: .84rem; gap: 5px; }
+  .attachment-list .icon-button, .photo-preview-bar .icon-button { width: 44px; height: 44px; }
+  .photo-preview-bar .button { min-height: 44px; }
   .toast { bottom: max(14px, env(safe-area-inset-bottom)); right: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {

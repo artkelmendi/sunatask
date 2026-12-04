@@ -31,6 +31,9 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
     <symbol id="i-out" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m5-12 4 4-4 4m4-4H9"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21 11.6-9 9a5.5 5.5 0 0 1-7.8-7.8l9-9a3.5 3.5 0 0 1 5 5l-9 9a1.5 1.5 0 0 1-2.1-2.1l7.8-7.8"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m5 17 4-4 3 3 4-5 3 3"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.5l4-4M8 16l-1.2 1.2a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2.4-1.6 1.2-1.2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0" transform="translate(1 0)"/></symbol>
   </svg>
 
   <aside class="rail" aria-label="Workspace">
@@ -140,11 +143,38 @@
           <label>Status<select name="status" required></select></label>
         </div>
         <label>Due date <span class="optional">(optional)</span><input name="dueDate" type="date" max="9999-12-31"></label>
+        <fieldset class="attachments">
+          <legend>Attachments <span class="optional">(optional)</span></legend>
+          <input id="attachment-photos" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,.heif" multiple hidden>
+          <button id="choose-photos" class="button secondary" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-photo"/></svg> Add photos
+          </button>
+          <div class="attachment-link">
+            <label class="sr-only" for="attachment-url">Attachment link</label>
+            <input id="attachment-url" type="text" inputmode="url" maxlength="2048" placeholder="Paste a link" autocomplete="off" spellcheck="false">
+            <button id="add-link" class="button secondary" type="button">Add link</button>
+          </div>
+          <ul class="attachment-list" id="attachment-list" hidden></ul>
+          <p class="form-error" id="attachment-error" role="alert" hidden></p>
+          <div class="photo-preview" id="photo-preview" hidden>
+            <div class="photo-preview-bar">
+              <p id="photo-status" role="status"></p>
+              <a class="button secondary" id="photo-download" hidden>Download photo</a>
+              <button type="button" class="icon-button" id="close-photo" aria-label="Close photo preview">
+                <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+              </button>
+            </div>
+            <img id="photo-image" alt="" hidden>
+          </div>
+        </fieldset>
         <p id="form-error" class="form-error" role="alert" hidden></p>
       </div>
       <footer class="editor-actions">
         <button type="button" class="button secondary" data-close>Cancel</button>
         <button type="submit" class="button primary" id="save-task">Create task</button>
+        <button type="submit" class="button finish" id="finish-task" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg> Mark done
+        </button>
       </footer>
     </form>
   </dialog>

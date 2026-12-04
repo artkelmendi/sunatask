@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  const { creators, assignees, priorities, statuses, mutate } = window.SunaModel;
+  const {
+    creators, assignees, priorities, statuses, mutate, attachmentLimits, attachmentLink, attachmentPhoto,
+  } = window.SunaModel;
   const store = window.SunaStorage;
   const demo = new URLSearchParams(location.search).get("demo") === "1" ||
     location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
@@ -21,6 +23,7 @@
   const board = $("board");
   const boardSwitch = $("board-switch");
   const history = $("history");
+  const demoPhotos = new Map();
   let tasks = [];
   let token = readStorage(sessionKey);
   let view = "board";
@@ -29,6 +32,7 @@
   let saving = false;
   let dragged = "";
   let draft = null;
+  let photoPreview = null;
   let toastTimer;
 
   function readStorage(key) {
@@ -149,26 +153,32 @@
     return `<details class="claim"><summary>Claim task</summary><div class="claim-options">${names}</div></details>`;
   }
 
+  function statusButton(task, status, label, symbol) {
+    const classes = status === "done" ? "status-action finish" : "status-action";
+    return `<button type="button" class="${classes}" data-move="${status}" aria-label="${escape(label + " · " + task.title)}">${icon(symbol)}<span>${label}</span></button>`;
+  }
+
   function taskCard(task, flashId) {
     const created = `<span>${icon("calendar")} Created ${time(task.createdAt)}</span>`;
     const due = task.dueDate ? `<span>${icon("calendar")} Due <time datetime="${escape(task.dueDate)}">${escape(formatDate(new Date(task.dueDate), "due"))}</time></span>` : "";
     const completed = `<span class="complete">${icon("check")} Completed ${task.completedAt ? time(task.completedAt) : ""}</span>`;
-    const action = task.status === "todo" ? ["doing", "Start", "arrow"] :
-      task.status === "doing" ? ["done", "Complete", "check"] : ["todo", "Reopen", "back"];
-    const actionLabel = `${action[1]} · ${task.title}`;
-    const finishClass = action[0] === "done" ? " finish" : "";
+    const count = task.attachments?.length || 0;
+    const attached = count ? `<span>${icon("paperclip")} ${count} ${count === 1 ? "attachment" : "attachments"}</span>` : "";
+    const start = task.status === "todo" ? statusButton(task, "doing", "Start", "arrow") : "";
+    const finish = task.status === "done" ? statusButton(task, "todo", "Reopen", "back") :
+      statusButton(task, "done", "Mark done", "check");
     return `<article class="task${task.id === flashId ? " flash" : ""}" draggable="true" data-id="${escape(task.id)}">
       <div class="task-body">
         <button type="button" class="task-open" data-edit="${escape(task.id)}" aria-label="Open task · ${escape(task.title)}"></button>
         <div class="task-top">${priority(task.priority)}${icon("arrow")}</div>
         <h3>${escape(task.title)}</h3>
         ${task.description ? `<p class="task-description">${escape(task.description)}</p>` : ""}
-        <div class="task-dates">${created}${task.status === "done" ? completed : due}</div>
+        <div class="task-dates">${created}${task.status === "done" ? completed : due}${attached}</div>
       </div>
-      <footer class="task-footer">${avatar(task.assignee)}
+      <footer class="task-footer">
+        <div class="task-owner">${avatar(task.assignee)}${claimPicker(task)}</div>
         <div class="task-actions">
-          ${claimPicker(task)}
-          <button type="button" class="icon-button status-action${finishClass}" data-move="${action[0]}" aria-label="${escape(actionLabel)}" title="${action[1]}">${icon(action[2])}<span>${action[1]}</span></button>
+          ${start}${finish}
         </div>
       </footer>
     </article>`;
@@ -210,7 +220,7 @@
     </article>`).join("");
     history.innerHTML = rows ? head + rows :
       `<div class="history-empty">${icon("history")}<p>${tasks.some(task => task.completions.length) ?
-        "No completed tasks match these filters." : "Completed tasks appear here."}</p></div>`;
+        "No completed tasks match these filters." : "Tasks appear here automatically when you mark them done."}</p></div>`;
     return entries.length === 1 ? "1 completion" : `${entries.length} completions`;
   }
 
@@ -330,16 +340,126 @@
     }
   }
 
+  function attachmentError(message) {
+    $("attachment-error").textContent = message;
+    $("attachment-error").hidden = !message;
+  }
+
+  function renderAttachments() {
+    const list = $("attachment-list");
+    list.innerHTML = draft.attachments.map(item => {
+      const isLink = item.kind === "link";
+      const label = isLink ? item.url : item.name;
+      const content = isLink ?
+        `<a class="attachment-item" href="${escape(attachmentLink(item.id, item.url).url)}" target="_blank" rel="noopener noreferrer">${icon("link")}<span>${escape(label)}</span></a>` :
+        `<button type="button" class="attachment-item" data-preview="${escape(item.id)}">${icon("photo")}<span>${escape(label)}</span></button>`;
+      return `<li>${content}<button type="button" class="icon-button" data-remove="${escape(item.id)}" aria-label="Remove ${escape(label)}">${icon("close")}</button></li>`;
+    }).join("");
+    list.hidden = draft.attachments.length === 0;
+  }
+
+  function addLink() {
+    const input = $("attachment-url");
+    if (!draft || saving || !input.value.trim()) return true;
+    try {
+      if (draft.attachments.length >= attachmentLimits.count) throw new Error("Add up to five attachments per task.");
+      const link = attachmentLink(newId(), input.value);
+      if (draft.attachments.some(item => item.kind === "link" && item.url === link.url)) throw new Error("This link is already attached.");
+      draft.attachments.push(link);
+      input.value = "";
+      attachmentError("");
+      renderAttachments();
+      return true;
+    } catch (error) {
+      attachmentError(error.message);
+      input.focus();
+      return false;
+    }
+  }
+
+  async function addPhotos(event) {
+    const files = [...event.target.files];
+    event.target.value = "";
+    if (!draft || saving || !files.length || draft.preparingPhotos) return;
+    const activeDraft = draft;
+    activeDraft.preparingPhotos = true;
+    $("choose-photos").disabled = true;
+    try {
+      const bytes = [...activeDraft.photos.values(), ...files].reduce((total, file) => total + file.size, 0);
+      if (bytes > attachmentLimits.uploadBytes) throw new Error("Upload up to 16 MB of photos at a time.");
+      const images = await Promise.all(files.map(file => attachmentPhoto(newId(), file)));
+      if (draft !== activeDraft) return;
+      if (draft.attachments.length + images.length > attachmentLimits.count) throw new Error("Add up to five attachments per task.");
+      images.forEach((image, index) => draft.photos.set(image.id, files[index]));
+      draft.attachments.push(...images);
+      attachmentError("");
+      renderAttachments();
+    } catch (error) {
+      if (draft === activeDraft) attachmentError(error.message);
+    } finally {
+      activeDraft.preparingPhotos = false;
+      if (draft === activeDraft) $("choose-photos").disabled = false;
+    }
+  }
+
+  function closePhoto() {
+    if (photoPreview?.url) URL.revokeObjectURL(photoPreview.url);
+    photoPreview = null;
+    $("photo-preview").hidden = true;
+    $("photo-image").hidden = true;
+    $("photo-image").removeAttribute("src");
+    $("photo-download").hidden = true;
+    $("photo-download").removeAttribute("href");
+  }
+
+  async function previewPhoto(id) {
+    const image = draft.attachments.find(item => item.kind === "image" && item.id === id);
+    if (!image) return;
+    closePhoto();
+    const preview = { id, url: "" };
+    photoPreview = preview;
+    $("photo-preview").hidden = false;
+    $("photo-status").textContent = "Loading photo…";
+    try {
+      const local = draft.photos.get(id) || demoPhotos.get(id);
+      const blob = local || (!demo && await store.photo(token, draft.id, id));
+      if (photoPreview !== preview) return;
+      if (!blob) throw new Error("This demo photo is no longer available.");
+      preview.url = URL.createObjectURL(new Blob([blob], { type: image.contentType }));
+      $("photo-status").textContent = image.name;
+      const download = $("photo-download");
+      download.href = preview.url;
+      download.download = image.name;
+      download.hidden = false;
+      const picture = $("photo-image");
+      picture.alt = image.name;
+      picture.src = preview.url;
+      picture.hidden = false;
+      $("photo-preview").scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      if (photoPreview !== preview) return;
+      if (error.status === 401) signOut(error.message);
+      else $("photo-status").textContent = error.message;
+    }
+  }
+
   function openEditor(status = "todo", task = null) {
     if (!ready || saving) return;
     form.reset();
-    draft = { id: task?.id || newId(), task };
+    draft = { id: task?.id || newId(), task, attachments: [...(task?.attachments || [])], photos: new Map() };
     $("editor-title").textContent = task ? "Task details" : "New task";
     $("editor-meta").textContent = task ?
       [`Created on ${formatDate(new Date(task.createdAt), "full")} by ${task.creator}`,
         task.completedAt && `Completed on ${formatDate(new Date(task.completedAt), "full")}`].filter(Boolean).join("\n") : "";
     $("form-error").hidden = true;
     $("save-task").textContent = task ? "Save changes" : "Create task";
+    $("finish-task").hidden = !task || task.status === "done";
+    $("attachment-url").value = "";
+    $("attachment-photos").value = "";
+    $("choose-photos").disabled = false;
+    attachmentError("");
+    closePhoto();
+    renderAttachments();
     form.elements.creator.disabled = Boolean(task);
     const previousCreator = readStorage(lastCreatorKey);
     form.elements.creator.value = task?.creator || (creators.includes(previousCreator) ? previousCreator : "");
@@ -353,17 +473,26 @@
     form.elements.title.focus();
   }
 
-  async function save(operation, message) {
+  async function save(operation, message, photos) {
     if (!ready || saving || fetching) throw new Error("The board is syncing. Try again in a moment.");
     saving = true;
     try {
       if (demo) {
         const next = mutate(tasks, operation).tasks;
-        if (!saveStorage(demoKey, JSON.stringify(next))) notice("Demo changes will be lost when you close this page.");
+        const previous = tasks.find(task => task.id === operation.id)?.attachments || [];
+        const current = next.find(task => task.id === operation.id)?.attachments || [];
+        for (const image of previous) {
+          if (!current.some(item => item.id === image.id)) demoPhotos.delete(image.id);
+        }
+        if (photos) for (const [id, file] of photos) demoPhotos.set(id, file);
+        const persisted = next.map(task => task.attachments?.some(item => item.kind === "image") ?
+          { ...task, attachments: task.attachments.filter(item => item.kind !== "image") } : task);
+        if (!saveStorage(demoKey, JSON.stringify(persisted))) notice("Demo changes will be lost when you close this page.");
+        else if (photos?.size) notice("Demo photos stay in this tab until you reload. Tasks and links stay in this browser.");
         tasks = next;
       } else {
-        syncStatus("loading", "Saving", true);
-        tasks = await store.save(token, operation);
+        syncStatus("loading", photos?.size ? "Uploading photos" : "Saving", true);
+        tasks = await store.save(token, operation, photos);
         notice("");
         syncStatus("live", "Synced");
       }
@@ -380,7 +509,7 @@
   async function move(id, status, keyboard = false) {
     const task = tasks.find(item => item.id === id);
     if (!task || task.status === status || saving) return;
-    const message = status === "done" ? "Task completed." :
+    const message = status === "done" ? "Task marked done and added to History." :
       task.status === "done" ? "Task reopened." : `Moved to ${statuses[status]}.`;
     try {
       await save({ type: "move", id, status, revision: task.revision }, message);
@@ -484,20 +613,67 @@
     move(id, lane.dataset.status);
   });
 
+  $("choose-photos").addEventListener("click", () => $("attachment-photos").click());
+  $("attachment-photos").addEventListener("change", addPhotos);
+  $("add-link").addEventListener("click", addLink);
+  $("attachment-url").addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addLink();
+    }
+  });
+  $("close-photo").addEventListener("click", closePhoto);
+  $("photo-image").addEventListener("error", () => {
+    if (!photoPreview) return;
+    $("photo-image").hidden = true;
+    $("photo-status").textContent = "Preview unavailable. You can download the photo.";
+  });
+  $("attachment-list").addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button || !draft || saving) return;
+    if (button.dataset.preview) {
+      previewPhoto(button.dataset.preview);
+      return;
+    }
+    const id = button.dataset.remove;
+    if (!id) return;
+    draft.attachments = draft.attachments.filter(item => item.id !== id);
+    draft.photos.delete(id);
+    if (photoPreview?.id === id) closePhoto();
+    attachmentError("");
+    renderAttachments();
+    $("choose-photos").focus({ preventScroll: true });
+  });
   editor.addEventListener("click", event => {
     if (event.target.closest("[data-close]") && !saving) editor.close();
+  });
+  editor.addEventListener("close", () => {
+    if (editor.open) return;
+    closePhoto();
+    draft = null;
   });
   editor.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (!draft || saving) return;
-    const { id, task } = draft;
+    if (draft.preparingPhotos) {
+      attachmentError("Wait for the photos to finish loading.");
+      return;
+    }
+    if (!addLink()) return;
+    const { id, task, attachments, photos } = draft;
     const fields = Object.fromEntries(new FormData(form));
+    if (event.submitter === $("finish-task")) fields.status = "done";
+    fields.attachments = attachments;
     const operation = task ? { type: "edit", id, revision: task.revision, fields } : { type: "create", id, fields };
+    const completed = fields.status === "done" && task?.status !== "done";
     $("save-task").disabled = true;
+    $("finish-task").disabled = true;
+    form.querySelector(".attachments").disabled = true;
     $("form-error").hidden = true;
     try {
-      await save(operation, task ? "Changes saved." : "Task created.");
+      const message = completed ? "Task marked done and added to History." : task ? "Changes saved." : "Task created.";
+      await save(operation, message, photos);
       if (!task) saveStorage(lastCreatorKey, fields.creator);
       if (view === "board") setMobileStatus(fields.status);
       editor.close();
@@ -508,9 +684,12 @@
       } else {
         $("form-error").textContent = error.message;
         $("form-error").hidden = false;
+        $("form-error").scrollIntoView({ block: "nearest" });
       }
     } finally {
       $("save-task").disabled = false;
+      $("finish-task").disabled = false;
+      form.querySelector(".attachments").disabled = false;
     }
   });
 

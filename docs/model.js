@@ -3,6 +3,8 @@
   const assignees = Object.freeze(["Arti", "Egonisi"]);
   const priorities = Object.freeze({ high: "High", normal: "Medium", low: "Low" });
   const statuses = Object.freeze({ todo: "To do", doing: "In progress", done: "Done" });
+  const attachmentLimits = Object.freeze({ count: 5, photoBytes: 8 * 1024 * 1024, uploadBytes: 16 * 1024 * 1024 });
+  const photoTypes = Object.freeze(["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/heic"]);
 
   class TaskError extends Error {
     constructor(message, status = 400) {
@@ -18,7 +20,64 @@
     return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
   }
 
-  function fields(input) {
+  function validId(value) {
+    return typeof value === "string" && /^[a-z0-9-]{1,45}$/.test(value);
+  }
+
+  function attachmentLink(id, value) {
+    const supplied = typeof value === "string" ? value.trim() : "";
+    try {
+      if (!supplied || supplied.length > 2048) throw new Error();
+      const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(supplied) ? supplied : "https://" + supplied);
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.href.length > 2048) throw new Error();
+      return { id, kind: "link", url: url.href };
+    } catch {
+      throw new TaskError("Enter a valid website link, such as https://example.com.");
+    }
+  }
+
+  function photoType(bytes) {
+    const text = (from, to) => String.fromCharCode(...bytes.subarray(from, to));
+    if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => bytes[i] === byte)) return "image/png";
+    if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+    if (text(0, 4) === "RIFF" && text(8, 12) === "WEBP") return "image/webp";
+    if (["GIF87a", "GIF89a"].includes(text(0, 6))) return "image/gif";
+    if (text(4, 8) === "ftyp") {
+      const brands = [text(8, 12)];
+      for (let offset = 16; offset + 4 <= bytes.length; offset += 4) brands.push(text(offset, offset + 4));
+      if (brands.some(brand => brand === "avif" || brand === "avis")) return "image/avif";
+      if (brands.some(brand => ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand))) return "image/heic";
+    }
+    return "";
+  }
+
+  async function attachmentPhoto(id, file) {
+    if (!file || !Number.isSafeInteger(file.size) || file.size < 12 || typeof file.slice !== "function" ||
+        typeof file.name !== "string") throw new TaskError("Choose a photo file.");
+    if (file.size > attachmentLimits.photoBytes) throw new TaskError("Each photo must be 8 MB or smaller.");
+    const contentType = photoType(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+    if (!contentType) throw new TaskError("Choose a JPG, PNG, WebP, GIF, AVIF, or HEIC photo.");
+    const name = file.name.replace(/[\/\\\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120) || "Photo";
+    return { id, kind: "image", name, contentType, size: file.size };
+  }
+
+  function attachmentFields(items) {
+    if (!Array.isArray(items) || items.length > attachmentLimits.count) throw new TaskError("Add up to five attachments per task.");
+    const ids = new Set();
+    return items.map(item => {
+      if (!item || !validId(item.id) || ids.has(item.id)) throw new TaskError("Invalid attachment.");
+      ids.add(item.id);
+      if (item.kind === "link") return attachmentLink(item.id, item.url);
+      if (item.kind === "image" && typeof item.name === "string" && item.name.length > 0 && item.name.length <= 120 &&
+          photoTypes.includes(item.contentType) && Number.isSafeInteger(item.size) && item.size >= 12 &&
+          item.size <= attachmentLimits.photoBytes) {
+        return { id: item.id, kind: "image", name: item.name, contentType: item.contentType, size: item.size };
+      }
+      throw new TaskError("Invalid attachment.");
+    });
+  }
+
+  function fields(input, previousAttachments = []) {
     if (!input || typeof input.title !== "string" || typeof input.description !== "string") {
       throw new TaskError("Check the title and description.");
     }
@@ -33,6 +92,7 @@
     return {
       title, description, assignee, priority: input.priority,
       status: input.status, dueDate: input.dueDate,
+      attachments: attachmentFields(input.attachments ?? previousAttachments),
     };
   }
 
@@ -46,7 +106,7 @@
   }
 
   function mutate(tasks, operation, now = new Date().toISOString()) {
-    if (!operation || typeof operation.id !== "string" || !/^[a-z0-9-]{1,45}$/.test(operation.id)) {
+    if (!operation || !validId(operation.id)) {
       throw new TaskError("Invalid task request.");
     }
     const current = tasks.find(task => task.id === operation.id);
@@ -70,7 +130,7 @@
     }
     let next;
     if (operation.type === "edit") {
-      next = { ...current, ...fields(operation.fields) };
+      next = { ...current, ...fields(operation.fields, current.attachments) };
     } else if (operation.type === "move" && Object.hasOwn(statuses, operation.status)) {
       if (operation.status === current.status) return { tasks, changed: false, task: current };
       next = { ...current, status: operation.status };
@@ -85,5 +145,8 @@
     return { tasks: tasks.map(task => task.id === next.id ? next : task), changed: true, task: next };
   }
 
-  globalThis.SunaModel = Object.freeze({ creators, assignees, priorities, statuses, mutate, TaskError });
+  globalThis.SunaModel = Object.freeze({
+    creators, assignees, priorities, statuses, mutate, TaskError,
+    validId, attachmentLimits, attachmentLink, attachmentPhoto,
+  });
 })();
