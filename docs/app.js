@@ -2,18 +2,20 @@
   "use strict";
 
   const { creators, assignees, priorities, statuses, mutate } = window.SunaModel;
-  const api = (window.SUNATASK_API || "").trim().replace(/\/$/, "");
+  const store = window.SunaStorage;
   const demo = new URLSearchParams(location.search).get("demo") === "1" ||
-    location.protocol === "file:" || (!api && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname));
+    location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const demoKey = "sunatask-demo-v1";
-  const sessionKey = "sunatask-session:" + api;
+  const sessionKey = "sunatask-team-key-v1";
   const lastCreatorKey = "sunatask-creator";
   const $ = id => document.getElementById(id);
-  const dateOptions = { timeZone: "Europe/Tirane" };
-  const dayFormat = new Intl.DateTimeFormat("sq", { ...dateOptions, day: "numeric", month: "short" });
-  const fullFormat = new Intl.DateTimeFormat("sq", { ...dateOptions, dateStyle: "medium", timeStyle: "short" });
-  const todayFormat = new Intl.DateTimeFormat("sq", { ...dateOptions, weekday: "long", day: "numeric", month: "long" });
-  const dueFormat = new Intl.DateTimeFormat("sq", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+  const months = ["janar", "shkurt", "mars", "prill", "maj", "qershor", "korrik", "gusht", "shtator", "tetor", "nëntor", "dhjetor"];
+  const shortMonths = ["jan.", "shk.", "mar.", "pri.", "maj", "qer.", "korr.", "gush.", "sht.", "tet.", "nën.", "dhj."];
+  const weekdays = { Mon: "E hënë", Tue: "E martë", Wed: "E mërkurë", Thu: "E enjte", Fri: "E premte", Sat: "E shtunë", Sun: "E diel" };
+  const dateParts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Tirane", year: "numeric", month: "numeric", day: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short",
+  });
   const editor = $("editor");
   const form = $("task-form");
   const board = $("board");
@@ -58,9 +60,24 @@
     return `<span class="priority ${escape(value)}">${escape(priorities[value])}</span>`;
   }
 
-  function time(value, formatter = dayFormat, label = "") {
+  function formatDate(date, detail = "day") {
+    const { day, month, year, hour, minute, weekday } = Object.fromEntries(
+      dateParts.formatToParts(date).map(part => [part.type, part.value])
+    );
+    if (detail === "today") return `${weekdays[weekday]}, ${day} ${months[Number(month) - 1]}`;
+    const short = `${day} ${shortMonths[Number(month) - 1]}`;
+    return detail === "full" ? `${short} ${year}, ${hour}:${minute}` : short;
+  }
+
+  function time(value, detail = "day", label = "") {
     const date = new Date(value);
-    return `<time datetime="${escape(value)}" title="${escape(fullFormat.format(date))}" data-label="${label}">${escape(formatter.format(date))}</time>`;
+    const title = formatDate(date, "full");
+    return `<time datetime="${escape(value)}" title="${escape(title)}" data-label="${label}">${escape(detail === "full" ? title : formatDate(date))}</time>`;
+  }
+
+  function deadline(value) {
+    const [year, month, day] = value.split("-");
+    return `${Number(day)} ${shortMonths[Number(month) - 1]} ${year}`;
   }
 
   function options(values, placeholder) {
@@ -135,7 +152,7 @@
 
   function taskCard(task, flashId) {
     const created = `<span>${icon("calendar")} Krijuar ${time(task.createdAt)}</span>`;
-    const due = task.dueDate ? `<span>${icon("calendar")} Afati <time datetime="${escape(task.dueDate)}">${escape(dueFormat.format(new Date(task.dueDate)))}</time></span>` : "";
+    const due = task.dueDate ? `<span>${icon("calendar")} Afati <time datetime="${escape(task.dueDate)}">${escape(deadline(task.dueDate))}</time></span>` : "";
     const completed = `<span class="complete">${icon("check")} Përfunduar ${task.completedAt ? time(task.completedAt) : ""}</span>`;
     const action = task.status === "todo" ? ["doing", "Fillo detyrën", "arrow"] :
       task.status === "doing" ? ["done", "Përfundo detyrën", "check"] : ["todo", "Rihap detyrën", "back"];
@@ -188,7 +205,7 @@
     const rows = entries.map(({ task, entry }) => `<article class="history-row">
       <button type="button" class="history-title" data-edit="${escape(task.id)}">${escape(entry.title)}</button>
       ${avatar(entry.assignee)}${priority(entry.priority)}
-      ${time(task.createdAt, fullFormat, "Krijuar")}${time(entry.at, fullFormat, "Përfunduar")}
+      ${time(task.createdAt, "full", "Krijuar")}${time(entry.at, "full", "Përfunduar")}
     </article>`).join("");
     history.innerHTML = rows ? head + rows :
       `<div class="history-empty">${icon("history")}<p>${tasks.some(task => task.completions.length) ?
@@ -220,8 +237,7 @@
     const isBoard = next === "board";
     $("page-title").textContent = isBoard ? "Tabela e detyrave" : "Historiku i përfundimeve";
     $("breadcrumb-page").textContent = isBoard ? "Tabela" : "Historiku";
-    const today = todayFormat.format(new Date());
-    $("subtitle").textContent = isBoard ? today.charAt(0).toUpperCase() + today.slice(1) : "Përfundimet më të fundit shfaqen në krye.";
+    $("subtitle").textContent = isBoard ? formatDate(new Date(), "today") : "Përfundimet më të fundit shfaqen në krye.";
     document.querySelectorAll("[data-view]").forEach(button => {
       if (button.dataset.view === next) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -255,31 +271,12 @@
     reflectReady();
     $("access").hidden = false;
     $("access-form").hidden = mode !== "password";
-    $("demo-link").hidden = mode !== "setup";
-    $("access-title").textContent = { setup: "Tabela ende s’është lidhur", password: "Hyr në tabelën e ekipit", error: "Tabela s’u hap" }[mode];
+    $("demo-link").hidden = false;
+    $("access-title").textContent = { password: "Hyr në tabelën e ekipit", error: "Tabela s’u hap" }[mode];
     $("access-text").textContent = message;
   }
 
-  async function request(path, options = {}) {
-    const headers = { Accept: "application/json" };
-    if (token) headers.Authorization = "Bearer " + token;
-    if (options.body) headers["Content-Type"] = "application/json";
-    let response;
-    try {
-      response = await fetch(api + path, { ...options, headers, cache: "no-store", signal: AbortSignal.timeout(15000) });
-    } catch {
-      throw new Error("Lidhja me tabelën dështoi. Provo sërish.");
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(data.error || "Tabela s’mund të përditësohej. Provo sërish.");
-      error.status = response.status;
-      throw error;
-    }
-    return data;
-  }
-
-  function signOut(message = "Shkruaj fjalëkalimin e përbashkët për të hapur tabelën.") {
+  function signOut(message = "Vendos çelësin që të ka dhënë Arti për të hapur tabelën e përbashkët.") {
     token = "";
     tasks = [];
     board.replaceChildren();
@@ -295,14 +292,13 @@
   }
 
   async function refresh(showFeedback = false) {
-    if (demo || fetching || saving || dragged) return;
+    if (demo || fetching || saving || dragged || !token) return false;
     fetching = true;
     const activeToken = token;
     if (!ready) syncStatus("loading", "Duke u hapur", true);
     try {
-      const result = await request("/tasks");
-      if (token !== activeToken) return;
-      if (!Array.isArray(result.tasks)) throw new Error("Përgjigjja e tabelës është e pavlefshme.");
+      const result = await store.read(activeToken);
+      if (token !== activeToken) return false;
       const opening = !ready;
       const changed = JSON.stringify(tasks) !== JSON.stringify(result.tasks);
       tasks = result.tasks;
@@ -316,15 +312,17 @@
         render();
       }
       if (showFeedback) toast("Tabela u rifreskua.");
+      return true;
     } catch (error) {
-      if (token !== activeToken) return;
+      if (token !== activeToken) return false;
       if (error.status === 401) {
-        signOut();
+        signOut(error.message);
       } else {
         syncStatus("error", "Rifresko tabelën");
         if (ready) notice(error.message);
         else showAccess("error", error.message);
       }
+      return false;
     } finally {
       fetching = false;
     }
@@ -336,8 +334,8 @@
     draft = { id: task?.id || newId(), task };
     $("editor-title").textContent = task ? "Detajet e detyrës" : "Detyrë e re";
     $("editor-meta").textContent = task ?
-      [`Krijuar më ${fullFormat.format(new Date(task.createdAt))} nga ${task.creator}`,
-        task.completedAt && `Përfunduar më ${fullFormat.format(new Date(task.completedAt))}`].filter(Boolean).join("\n") : "";
+      [`Krijuar më ${formatDate(new Date(task.createdAt), "full")} nga ${task.creator}`,
+        task.completedAt && `Përfunduar më ${formatDate(new Date(task.completedAt), "full")}`].filter(Boolean).join("\n") : "";
     $("form-error").hidden = true;
     $("save-task").textContent = task ? "Ruaj ndryshimet" : "Krijo detyrën";
     form.elements.creator.disabled = Boolean(task);
@@ -363,8 +361,7 @@
         tasks = next;
       } else {
         syncStatus("loading", "Duke ruajtur", true);
-        const result = await request("/tasks", { method: "POST", body: JSON.stringify(operation) });
-        tasks = result.tasks;
+        tasks = await store.save(token, operation);
         notice("");
         syncStatus("live", "E sinkronizuar");
       }
@@ -387,7 +384,7 @@
       await save({ type: "move", id, status, revision: task.revision }, message);
       if (keyboard) focusTask(id);
     } catch (error) {
-      if (error.status === 401) signOut("Seanca mbaroi. Shkruaj fjalëkalimin për të hyrë përsëri.");
+      if (error.status === 401) signOut(error.message);
       toast(error.message, true);
     }
   }
@@ -478,7 +475,7 @@
       focusTask(id);
     } catch (error) {
       if (error.status === 401) {
-        signOut("Seanca mbaroi. Shkruaj fjalëkalimin për të hyrë përsëri.");
+        signOut(error.message);
       } else {
         $("form-error").textContent = error.message;
         $("form-error").hidden = false;
@@ -493,16 +490,16 @@
     const submit = event.target.querySelector("button");
     const values = new FormData(event.target);
     submit.disabled = true;
+    const key = values.get("password").trim();
     try {
-      const result = await request("/session", { method: "POST", body: JSON.stringify({ password: values.get("password") }) });
-      if (typeof result.token !== "string") throw new Error("Lidhja me tabelën është e pavlefshme.");
-      token = result.token;
-      saveStorage(sessionKey, values.has("remember") ? token : "");
+      if (!store.validKey(key)) {
+        $("access-text").textContent = "Kopjo çelësin e plotë të ekipit nga GitHub.";
+        $("password").focus();
+        return;
+      }
+      token = key;
+      if (await refresh()) saveStorage(sessionKey, values.has("remember") ? key : "");
       $("password").value = "";
-      await refresh();
-    } catch (error) {
-      $("access-text").textContent = error.message;
-      $("password").focus();
     } finally {
       submit.disabled = false;
     }
@@ -521,12 +518,10 @@
       tasks = readDemo();
       render();
     });
-  } else if (api) {
-    refresh();
+  } else {
+    if (token) refresh();
+    else signOut();
     window.setInterval(() => { if (!document.hidden && ready) refresh(); }, 30000);
     window.addEventListener("focus", () => { if (ready) refresh(); });
-  } else {
-    syncStatus("error", "Pa lidhje", true);
-    showAccess("setup", "Lidh shërbimin e përbashkët për të hapur tabelën e ekipit.");
   }
 })();

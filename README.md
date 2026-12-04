@@ -4,19 +4,10 @@ Tabela Kanban e ekipit të dizajnit të SunaSport. Hap [demonstrimin](https://ar
 
 ## Tabela e përbashkët
 
-GitHub Pages shërben ndërfaqen nga `main /docs`. Cloudflare Worker lexon dhe përditëson `tasks.json` në depon private `artkelmendi/sunatask-data`. Skedari fillon me `[]` dhe ndryshimet ruhen si commits. Tabela nuk përdor databazë.
+GitHub Pages shërben ndërfaqen nga `main /docs`. Aplikacioni lexon dhe përditëson `tasks.json` në depon private `artkelmendi/sunatask-data` përmes GitHub API. Skedari fillon me `[]` dhe ndryshimet ruhen si commits. Tabela nuk përdor databazë.
 
-1. Krijo një [token GitHub me leje të kufizuara](https://github.com/settings/personal-access-tokens/new) për vetëm `sunatask-data`, me **Contents → Read and write**.
-2. Hyr në Cloudflare dhe nga dosja e projektit ekzekuto:
+1. Si pronar i depos, hap [formularin e çelësit të ekipit](https://github.com/settings/personal-access-tokens/new?name=SunaTask&target_name=artkelmendi&expires_in=90&contents=write).
+2. Te **Repository access** zgjidh **Only select repositories** dhe vetëm **sunatask-data**. Te **Permissions**, verifiko **Contents → Read and write**, pastaj kliko **Generate token**.
+3. Ndaje çelësin privatisht me ekipin. Secili hap [SunaTask](https://artkelmendi.github.io/sunatask/), vendos çelësin dhe zgjedh «Më mbaj mend në këtë pajisje» për ta ruajtur në shfletues. Një çelës mjafton për ekipin.
 
-   ```sh
-   npx wrangler login
-   npx wrangler deploy
-   npx wrangler secret put GITHUB_TOKEN
-   npx wrangler secret put TEAM_PASSWORD
-   ```
-
-   Nëse do qasje me fjalëkalim, vendos një fjalëkalim të përbashkët të rastësishëm me të paktën 12 shenja. Për qasje të hapur, lëre pa `TEAM_PASSWORD`. Opsioni «Më mbaj mend» ruan një seancë të nënshkruar për 90 ditë në shfletues.
-3. Vendos adresën HTTPS të Worker-it në `docs/config.js` dhe publiko ndryshimin në `main`. Krijo një detyrë dhe verifikoje në një shfletues të dytë.
-
-Adresa e Worker-it mund të publikohet me ndërfaqen. Vlerat e `GITHUB_TOKEN` dhe `TEAM_PASSWORD` ruhen si sekrete të Worker-it. Kur token-i GitHub skadon, përditëso sekretin `GITHUB_TOKEN`.
+Kur çelësi skadon ose duhet zëvendësuar, krijo një të ri me të njëjtat leje. Opsioni i daljes heq çelësin nga shfletuesi.
